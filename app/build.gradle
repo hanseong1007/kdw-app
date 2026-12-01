@@ -1,0 +1,99 @@
+plugins {
+    id 'com.android.application'
+}
+
+// ── 서명 키 암호 ─────────────────────────────────────────────────────────
+// 암호는 이 저장소(공개)에 적지 않습니다. 다음 두 곳에서 읽어 옵니다.
+//   1) 환경변수  KDW_STORE_PASSWORD · KDW_KEY_PASSWORD  (빌드 서버 · GitHub Actions)
+//   2) keystore.properties  (내 PC 전용 — .gitignore 에 등록되어 Git 에 올라가지 않음)
+//        storeFile=keystore/kdw.jks
+//        storePassword=********
+//        keyAlias=kdw
+//        keyPassword=********
+// 서명 키(keystore/kdw.jks) 자체는 그대로 두었습니다 — 키를 바꾸면 새 APK 가 휴대폰에
+// 설치된 기존 앱 위로 덮어 설치되지 않아, 쌓여 있는 발주·업무일지 기록이 지워집니다.
+def kdwProps = new Properties()
+def kdwPropsFile = rootProject.file('keystore.properties')
+if (kdwPropsFile.exists()) {
+    kdwPropsFile.withInputStream { kdwProps.load(it) }
+}
+
+def kdwSetting = { String envName, String propName, String fallback ->
+    def value = System.getenv(envName)
+    if (value == null || value.trim().isEmpty()) value = kdwProps.getProperty(propName)
+    if (value == null || value.trim().isEmpty()) value = fallback
+    return value
+}
+
+def kdwStoreFile = kdwSetting('KDW_STORE_FILE', 'storeFile', 'keystore/kdw.jks')
+def kdwStorePassword = kdwSetting('KDW_STORE_PASSWORD', 'storePassword', '')
+def kdwKeyAlias = kdwSetting('KDW_KEY_ALIAS', 'keyAlias', 'kdw')
+def kdwKeyPassword = kdwSetting('KDW_KEY_PASSWORD', 'keyPassword', '')
+
+if (kdwStorePassword.isEmpty() || kdwKeyPassword.isEmpty()) {
+    logger.lifecycle('서명 암호가 설정되지 않았습니다 — keystore.properties 파일 또는 KDW_STORE_PASSWORD·KDW_KEY_PASSWORD 환경변수를 넣어 주세요. (APK 서명 단계에서만 필요합니다)')
+}
+
+android {
+    namespace 'com.kdw.portal'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    // 빌드마다 서명 키가 바뀌면 새 APK 가 이전 앱 위에 설치되지 않습니다
+    // (설치되어 있던 발주·근태 기록도 지워집니다). 그래서 서명 키를 저장소에 고정해 두었습니다.
+    signingConfigs {
+        kdw {
+            storeFile rootProject.file(kdwStoreFile)
+            storePassword kdwStorePassword
+            keyAlias kdwKeyAlias
+            keyPassword kdwKeyPassword
+        }
+    }
+
+    flavorDimensions 'app'
+
+    productFlavors {
+        // 통합 포털: 발주화면 · 업무일지 · 근태 3개 앱으로 들어가는 로그인/대시보드
+        portal {
+            dimension 'app'
+            applicationId 'com.kdw.portal'
+            resValue 'string', 'app_name', '경덕농수산'
+            resValue 'string', 'start_url', 'https://hanseong1007.github.io/'
+        }
+        // 업무일지 전용
+        worklog {
+            dimension 'app'
+            applicationId 'com.kdw.worklog'
+            resValue 'string', 'app_name', '경덕 업무일지'
+            resValue 'string', 'start_url', 'https://hanseong1007.github.io/worklog-app/'
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            signingConfig signingConfigs.kdw
+        }
+        release {
+            // 사내 배포용이라 debug 와 같은 고정 키로 서명합니다.
+            // 나중에 정식 키를 만들면 signingConfigs.kdw 를 새 키로 바꾸면 됩니다.
+            minifyEnabled false
+            signingConfig signingConfigs.kdw
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
